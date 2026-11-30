@@ -1,0 +1,9 @@
+# Copy to ~/.config/xdg-desktop-portal/portals.conf (or jt-portals.conf for
+# XDG_CURRENT_DESKTOP=jt) to make xdg-desktop-portal use this backend.
+[preferred]
+default=jt
+org.freedesktop.impl.portal.FileChooser=jt
+org.freedesktop.impl.portal.OpenURI=jt
+org.freedesktop.impl.portal.Screenshot=jt
+org.freedesktop.impl.portal.Print=jt
+org.freedesktop.impl.portal.Settings=jt

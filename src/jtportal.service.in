@@ -1,0 +1,12 @@
+[Unit]
+Description=JT desktop portal backend
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.jt
+ExecStart=@BINDIR@/jtportal
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

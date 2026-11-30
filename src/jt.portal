@@ -1,0 +1,4 @@
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.jt
+Interfaces=org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.OpenURI;org.freedesktop.impl.portal.Screenshot;org.freedesktop.impl.portal.Print;org.freedesktop.impl.portal.Settings;
+UseIn=jt;jtlabwc;labwc;
