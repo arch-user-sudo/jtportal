@@ -21,6 +21,7 @@ PROTO_HDRS = $(PROTO_DIR)/xdg-shell-client-protocol.h \
 
 PREFIX ?= /usr/local
 BINDIR := $(PREFIX)/bin
+ICONDIR := $(PREFIX)/share/icons/hicolor
 PORTALDIR := $(PREFIX)/share/xdg-desktop-portal/portals
 DBUSSERVICEDIR := $(PREFIX)/share/dbus-1/services
 SYSTEMDUSERDIR := $(PREFIX)/lib/systemd/user
@@ -50,19 +51,31 @@ install: all
 	install -Dm644 $(SRC_DIR)/jt-portals.conf.example \
 		$(DESTDIR)$(DOCDIR)/jt-portals.conf.example
 	install -Dm644 README.md $(DESTDIR)$(DOCDIR)/README.md
+	install -Dm644 $(SRC_DIR)/icons/jtportal.svg \
+		$(DESTDIR)$(ICONDIR)/scalable/apps/jtportal.svg
+	install -Dm644 $(SRC_DIR)/icons/jtportal.png \
+		$(DESTDIR)$(ICONDIR)/256x256/apps/jtportal.png
 	install -d $(DESTDIR)$(DBUSSERVICEDIR) $(DESTDIR)$(SYSTEMDUSERDIR)
 	sed 's|@BINDIR@|$(BINDIR)|g' $(SRC_DIR)/org.freedesktop.impl.portal.desktop.jt.service.in \
 		> $(DESTDIR)$(DBUSSERVICEDIR)/org.freedesktop.impl.portal.desktop.jt.service
 	sed 's|@BINDIR@|$(BINDIR)|g' $(SRC_DIR)/$(PORTAL_BIN).service.in \
 		> $(DESTDIR)$(SYSTEMDUSERDIR)/$(PORTAL_BIN).service
+	@if command -v gtk-update-icon-cache >/dev/null 2>&1; then \
+		gtk-update-icon-cache -f -t $(DESTDIR)$(ICONDIR) >/dev/null 2>&1 || true; \
+	fi
 	@echo "installed to $(DESTDIR)$(PREFIX)"
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(PORTAL_BIN) $(DESTDIR)$(BINDIR)/$(PORTAL_CTL)
 	rm -f $(DESTDIR)$(PORTALDIR)/jt.portal
 	rm -rf $(DESTDIR)$(DOCDIR)
+	rm -f $(DESTDIR)$(ICONDIR)/scalable/apps/jtportal.svg
+	rm -f $(DESTDIR)$(ICONDIR)/256x256/apps/jtportal.png
 	rm -f $(DESTDIR)$(DBUSSERVICEDIR)/org.freedesktop.impl.portal.desktop.jt.service
 	rm -f $(DESTDIR)$(SYSTEMDUSERDIR)/$(PORTAL_BIN).service
+	@if command -v gtk-update-icon-cache >/dev/null 2>&1; then \
+		gtk-update-icon-cache -f -t $(DESTDIR)$(ICONDIR) >/dev/null 2>&1 || true; \
+	fi
 
 clean:
 	rm -f $(PORTAL_BIN) $(PORTAL_CTL)
