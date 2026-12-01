@@ -7427,7 +7427,7 @@ static void portal_draw(App *a, cairo_t *cr)
     rgba(cr, C_ACCENT, a->portal_hover == 1 ? 0.95 : 0.78);
     cairo_fill(cr);
     const char *label = a->portal_accept[0] ? a->portal_accept : "Open";
-    text_draw(cr, label, 11, 600, C_ON_ACCENT, 1.0,
+    text_draw(cr, label, 11, 600, C_FG, 1.0,
               ax + PORTAL_ACCEPT_W / 2.0, y + 5.0, ALIGN_CENTER, 0.4);
 }
 
