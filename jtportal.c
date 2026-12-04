@@ -1606,7 +1606,7 @@ typedef struct {
 typedef struct {
     int kind; /* 0 action, 1 separator, 2 submenu, 3 check */
     int id;
-    char label[96];
+    char label[160];
     char shortcut[24];
     char icon[64];      /* optional Freedesktop icon name (Open With apps) */
     int enabled;
@@ -5566,11 +5566,17 @@ static void menu_measure(App *a, Menu *m)
     for (int i = 0; i < m->n; i++) {
         MenuItem *it = &m->items[i];
         if (it->kind == 1) continue;
-        double x = 14.0 + text_width(a->measure, it->label, 13, 400, 0.0);
+        /* Check rows start after the tick gutter.  Reserve the same gutter
+         * on the right so labels (notably portal filter names, which can be
+         * long) keep equal padding on both sides instead of running into the
+         * popup edge.  The final +14 below is the normal right padding. */
+        double left = it->kind == 3 ? 29.0 : 14.0;
+        double x = left + text_width(a->measure, it->label, 13, 400, 0.0);
         if (it->icon[0]) x += 22.0;
         if (it->kind == 2) x += 22.0;
         else if (it->shortcut[0])
             x += 14.0 + text_width(a->measure, it->shortcut, 11, 400, 0.0);
+        if (it->kind == 3) x += 15.0;
         if (x > w) w = x;
     }
 
