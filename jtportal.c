@@ -3645,10 +3645,27 @@ static void search_start(App *a)
     }
     a->editing_path = 0;
     a->searching = 1;
+    a->portal_name_focus = 0;
     a->search[0] = '\0';
     a->search_cursor = 0;
     search_build(a, a->search);
     search_caret_reset(a);
+}
+
+/* Move keyboard focus to the search box without discarding a query that is
+ * already showing results.  The save-file name entry and the search box are
+ * the only two text fields in the portal footer, so Tab moves between them. */
+static void search_focus(App *a)
+{
+    if (!a->search_active) {
+        search_start(a);
+        return;
+    }
+    a->editing_path = 0;
+    a->searching = 1;
+    a->portal_name_focus = 0;
+    search_caret_reset(a);
+    a->dirty = 1;
 }
 
 static void search_stop(App *a)
@@ -7376,17 +7393,25 @@ static void portal_hover_update(App *a, double x, double y)
     }
 }
 
+/* Give the save-file name entry keyboard focus.  This also drops focus from
+ * the search box so only one caret is ever blinking. */
+static void portal_name_focus_set(App *a)
+{
+    a->searching = 0;
+    a->portal_name_focus = 1;
+    a->portal_name_cursor = (int)strlen(a->portal_name);
+    a->portal_name_caret_on = 1;
+    a->portal_name_caret_next = mono_sec() + CARET_HALF_S;
+    a->dirty = 1;
+}
+
 static void portal_click(App *a, double x, double y)
 {
     int h = portal_hit(a, x, y);
     if (h == 0) { portal_cancel(a); return; }
     if (h == 1) { portal_accept(a); return; }
     if (h == 3 || h == 4) { portal_options_click(a, h); return; }
-    if (h == 2) {
-        a->portal_name_focus = 1;
-        a->portal_name_cursor = (int)strlen(a->portal_name);
-        a->dirty = 1;
-    }
+    if (h == 2) portal_name_focus_set(a);
 }
 
 static int portal_key(App *a, xkb_keysym_t sym, uint32_t key)
@@ -7399,12 +7424,18 @@ static int portal_key(App *a, xkb_keysym_t sym, uint32_t key)
             return 1;
         }
         if (sym == XKB_KEY_Tab) {
-            a->portal_name_focus = 0;
-            a->dirty = 1;
+            search_focus(a);
             return 1;
         }
         line_edit(a, a->portal_name, sizeof a->portal_name,
                   &a->portal_name_cursor, sym, key);
+        return 1;
+    }
+    /* Tab from the search box returns to the save-file name entry. */
+    if (sym == XKB_KEY_Tab && a->searching &&
+        (a->portal_kind == PORTAL_SAVE_FILE ||
+         a->portal_kind == PORTAL_SAVE_FILES)) {
+        portal_name_focus_set(a);
         return 1;
     }
     if (sym == XKB_KEY_Escape) { portal_cancel(a); return 1; }
@@ -7416,9 +7447,7 @@ static int portal_key(App *a, xkb_keysym_t sym, uint32_t key)
             } else if (a->portal_req &&
                        (a->portal_req->save || a->portal_req->directory)) {
                 snprintf(a->portal_name, sizeof a->portal_name, "%s", name);
-                a->portal_name_focus = 1;
-                a->portal_name_cursor = (int)strlen(a->portal_name);
-                a->dirty = 1;
+                portal_name_focus_set(a);
             } else {
                 portal_accept(a);
             }
@@ -7500,7 +7529,7 @@ static void portal_draw(App *a, cairo_t *cr)
         ui_ellipsize(cr, name, sizeof name, 11, 400, nw - 16.0);
         text_draw_mid(cr, name, 11, 400, C_FG, 0.95, nx + 8.0, y,
                       PORTAL_BTN_H, ALIGN_LEFT, 0.0);
-        if (a->portal_name_caret_on) {
+        if (a->portal_name_focus && a->portal_name_caret_on) {
             char prefix[NAME_MAX + 1];
             int cur = a->portal_name_cursor;
             size_t len = strlen(a->portal_name);
@@ -7510,8 +7539,8 @@ static void portal_draw(App *a, cairo_t *cr)
             double cw = text_width(cr, prefix, 11, 400, 0.0);
             rgba(cr, C_ACCENT, 0.95);
             cairo_set_line_width(cr, 1.3);
-            cairo_move_to(cr, nx + 8.0 + cw, y + 3.0);
-            cairo_line_to(cr, nx + 8.0 + cw, y + PORTAL_BTN_H - 3.0);
+            cairo_move_to(cr, nx + 10.0 + cw, y + 7.0);
+            cairo_line_to(cr, nx + 10.0 + cw, y + PORTAL_BTN_H - 7.0);
             cairo_stroke(cr);
         }
     }
@@ -7532,11 +7561,12 @@ static void portal_draw(App *a, cairo_t *cr)
                   ALIGN_CENTER, 0.4);
 }
 
-/* The bottom name entry reads as editable for the whole save request: its
- * caret blinks whether or not the field currently has keyboard focus. */
+/* The bottom name entry only blinks while it owns keyboard focus.  Clicking
+ * the search box (or tabbing away) therefore leaves a steady, caret-free
+ * field. */
 static void portal_name_caret_tick(App *a)
 {
-    if (!a->portal_active) return;
+    if (!a->portal_active || !a->portal_name_focus) return;
     if (a->portal_kind != PORTAL_SAVE_FILE &&
         a->portal_kind != PORTAL_SAVE_FILES) return;
     double now = mono_sec();
@@ -8934,8 +8964,8 @@ static void draw_toolbar(App *a, cairo_t *cr)
             if (cw > text_w) cw = text_w;
             rgba(cr, C_ACCENT, 0.95);
             cairo_set_line_width(cr, 1.5);
-            cairo_move_to(cr, text_x + cw, 18.5);
-            cairo_line_to(cr, text_x + cw, 35.5);
+            cairo_move_to(cr, text_x + cw + 2.0, 20.5);
+            cairo_line_to(cr, text_x + cw + 2.0, 33.5);
             cairo_stroke(cr);
         }
     } else {
