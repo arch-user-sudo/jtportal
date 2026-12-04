@@ -615,6 +615,23 @@ static double text_draw(cairo_t *cr, const char *text, double size, int weight,
     return w;
 }
 
+/* Draw text vertically centered by its actual ink inside a box.  Using the
+ * ink extents rather than the font line box keeps labels with and without
+ * descenders visually centered against the same box. */
+static double text_draw_mid(cairo_t *cr, const char *text, double size,
+                            int weight, unsigned hex, double alpha,
+                            double x, double box_y, double box_h,
+                            int align, double spacing)
+{
+    if (!text || !*text) return 0.0;
+    PangoLayout *l = layout_make(cr, text, size, weight, spacing);
+    PangoRectangle ink;
+    pango_layout_get_pixel_extents(l, &ink, NULL);
+    g_object_unref(l);
+    double y = box_y + (box_h - ink.height) / 2.0 - ink.y;
+    return text_draw(cr, text, size, weight, hex, alpha, x, y, align, spacing);
+}
+
 /* Draw text with a dark outline so short file-type labels stay legible
  * on the light card fill. */
 static double text_draw_outlined(cairo_t *cr, const char *text, double size,
@@ -7429,8 +7446,9 @@ static void portal_option_button_draw(App *a, cairo_t *cr,
     char text[192];
     snprintf(text, sizeof text, "%s", label ? label : "");
     ui_ellipsize(cr, text, sizeof text, 11, 500, w - 16.0);
-    text_draw(cr, text, 11, 500, hot ? C_FG : 0xDCDCDC,
-              hot ? 1.0 : 0.9, x + 8.0, y + 5.0, ALIGN_LEFT, 0.0);
+    text_draw_mid(cr, text, 11, 500, hot ? C_FG : 0xDCDCDC,
+                  hot ? 1.0 : 0.9, x + 8.0, y, PORTAL_BTN_H,
+                  ALIGN_LEFT, 0.0);
 }
 
 static void portal_draw(App *a, cairo_t *cr)
@@ -7467,8 +7485,8 @@ static void portal_draw(App *a, cairo_t *cr)
     if (saving) {
         double lx = portal_name_label_x(a);
         double nx = portal_name_x(a), nw = portal_name_w(a);
-        text_draw(cr, "Name", 11, 400, C_DIM, 0.9, lx, y + 5.0,
-                  ALIGN_LEFT, 0.0);
+        text_draw_mid(cr, "Name", 11, 400, C_DIM, 0.9, lx, y,
+                      PORTAL_BTN_H, ALIGN_LEFT, 0.0);
         ui_card_fill(cr, nx, y, nw, PORTAL_BTN_H, 6);
         if (a->portal_name_focus) {
             rgba(cr, C_ACCENT, 0.55);
@@ -7480,8 +7498,8 @@ static void portal_draw(App *a, cairo_t *cr)
         char name[NAME_MAX + 1];
         snprintf(name, sizeof name, "%s", a->portal_name);
         ui_ellipsize(cr, name, sizeof name, 11, 400, nw - 16.0);
-        text_draw(cr, name, 11, 400, C_FG, 0.95, nx + 8.0, y + 5.0,
-                  ALIGN_LEFT, 0.0);
+        text_draw_mid(cr, name, 11, 400, C_FG, 0.95, nx + 8.0, y,
+                      PORTAL_BTN_H, ALIGN_LEFT, 0.0);
         if (a->portal_name_caret_on) {
             char prefix[NAME_MAX + 1];
             int cur = a->portal_name_cursor;
@@ -7501,15 +7519,17 @@ static void portal_draw(App *a, cairo_t *cr)
     rounded_rect(cr, bx, y, PORTAL_CANCEL_W, PORTAL_BTN_H, 6);
     rgba(cr, C_FG, a->portal_hover == 0 ? 0.14 : 0.07);
     cairo_fill(cr);
-    text_draw(cr, "Cancel", 11, 500, C_FG, 0.92,
-              bx + PORTAL_CANCEL_W / 2.0, y + 5.0, ALIGN_CENTER, 0.4);
+    text_draw_mid(cr, "Cancel", 11, 500, C_FG, 0.92,
+                  bx + PORTAL_CANCEL_W / 2.0, y, PORTAL_BTN_H,
+                  ALIGN_CENTER, 0.4);
 
     rounded_rect(cr, ax, y, PORTAL_ACCEPT_W, PORTAL_BTN_H, 6);
     rgba(cr, C_ACCENT, a->portal_hover == 1 ? 0.95 : 0.78);
     cairo_fill(cr);
     const char *label = a->portal_accept[0] ? a->portal_accept : "Open";
-    text_draw(cr, label, 11, 600, C_FG, 1.0,
-              ax + PORTAL_ACCEPT_W / 2.0, y + 5.0, ALIGN_CENTER, 0.4);
+    text_draw_mid(cr, label, 11, 600, C_FG, 1.0,
+                  ax + PORTAL_ACCEPT_W / 2.0, y, PORTAL_BTN_H,
+                  ALIGN_CENTER, 0.4);
 }
 
 /* The bottom name entry reads as editable for the whole save request: its
