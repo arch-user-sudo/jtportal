@@ -64,4 +64,4 @@ with `src/jt-portals.conf.example` as
 
 `jtportalctl` uses its own runtime socket
 (`$XDG_RUNTIME_DIR/xdg-desktop-portal-jt-ctl.sock`) and supports `accent`,
-`rainbow` and `quit`.
+`rainbow`, `fonts` and `quit`.

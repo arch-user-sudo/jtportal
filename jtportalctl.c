@@ -65,10 +65,11 @@ static void
 usage(const char *prog)
 {
     fprintf(stderr,
-            "usage: %s accent '#RRGGBB'|rainbow [on|off|toggle]|quit\n"
+            "usage: %s accent '#RRGGBB'|rainbow [on|off|toggle]|fonts|quit\n"
             "       %s '#RRGGBB'\n"
             "  accent COLOR   change the window accent while it is running\n"
             "  rainbow        cycle accent colours (toggle; on|off to be explicit)\n"
+            "  fonts          re-read /etc/jt/fonts.conf\n"
             "  quit           exit the window\n",
             prog, prog);
 }
@@ -106,6 +107,12 @@ main(int argc, char *argv[])
             usage(argv[0]);
             return 1;
         }
+    } else if (!strcmp(argv[1], "fonts")) {
+        if (argc != 2) {
+            usage(argv[0]);
+            return 1;
+        }
+        snprintf(msg, sizeof(msg), "fonts\n");
     } else if (!strcmp(argv[1], "quit")) {
         if (argc != 2) {
             usage(argv[0]);
