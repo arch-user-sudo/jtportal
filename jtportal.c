@@ -2159,6 +2159,12 @@ static void search_start(App *a);
 static void search_stop(App *a);
 static void search_sort(App *a);
 static void search_caret_reset(App *a);
+static void caret_reset(App *a);
+static void caret_tick(App *a);
+static void caret_draw(cairo_t *cr, const char *text, int cursor,
+                       double font_size, int weight,
+                       double x, double top_y, double bottom_y,
+                       double max_w);
 static void keyboard_cancel_repeat(App *a);
 static void scroll_index_into_view(App *a, int idx);
 static int  view_scroll_max(App *a);
@@ -3157,15 +3163,26 @@ static void go_hist(App *a, int dir)
  * installed into a->ents on the UI thread. An empty query just lists cwd.
  * ----------------------------------------------------------------------- */
 
-static void search_caret_reset(App *a)
+static int caret_field_active(const App *a)
+{
+    if (a->searching) return 1;
+    if (a->editing_path) return 1;
+    if (a->dialog.type == 1 || a->dialog.type == 2) return 1;
+    if (a->portal_active && a->portal_name_focus &&
+        (a->portal_kind == PORTAL_SAVE_FILE || a->portal_kind == PORTAL_SAVE_FILES))
+        return 1;
+    return 0;
+}
+
+static void caret_reset(App *a)
 {
     a->caret_on = 1;
     a->caret_next = mono_sec() + CARET_HALF_S;
 }
 
-static void search_caret_tick(App *a)
+static void caret_tick(App *a)
 {
-    if (!a->searching) return;
+    if (!caret_field_active(a)) return;
     double now = mono_sec();
     if (now < a->caret_next) return;
     int flips = 0;
@@ -3176,7 +3193,30 @@ static void search_caret_tick(App *a)
     }
     if (flips == 8) a->caret_next = now + CARET_HALF_S;
     a->dirty = 1;
+    if (a->dialog.type == 1 || a->dialog.type == 2) a->dlg.dirty = 1;
 }
+
+static void caret_draw(cairo_t *cr, const char *text, int cursor,
+                       double font_size, int weight,
+                       double x, double top_y, double bottom_y,
+                       double max_w)
+{
+    char prefix[PATH_MAX];
+    size_t len = strlen(text ? text : "");
+    if (cursor < 0) cursor = 0;
+    if (cursor > (int)len) cursor = (int)len;
+    snprintf(prefix, sizeof prefix, "%.*s", cursor, text ? text : "");
+    double cw = text_width(cr, prefix, font_size, weight, 0.0);
+    if (max_w > 0.0 && cw > max_w) cw = max_w;
+    rgba(cr, C_ACCENT, 0.95);
+    cairo_set_line_width(cr, 1.5);
+    cairo_move_to(cr, x + cw, top_y);
+    cairo_line_to(cr, x + cw, bottom_y);
+    cairo_stroke(cr);
+}
+
+/* Backward-compatible name used in existing call sites. */
+static void search_caret_reset(App *a) { caret_reset(a); }
 
 typedef struct SearchReq {
     struct SearchReq *next;
@@ -5104,6 +5144,7 @@ static void dialog_open(App *a, int type, const char *title,
     snprintf(a->dialog.text, sizeof a->dialog.text, "%s", text ? text : "");
     if (path) snprintf(a->dialog.path, sizeof a->dialog.path, "%s", path);
     a->dialog.cursor = (int)strlen(a->dialog.text);
+    caret_reset(a);
     a->dirty = 1;
     if (type == 5) {
         /* No new surface means no focus handoff to wait for. */
@@ -7463,8 +7504,7 @@ static void portal_name_focus_set(App *a)
     a->searching = 0;
     a->portal_name_focus = 1;
     a->portal_name_cursor = (int)strlen(a->portal_name);
-    a->portal_name_caret_on = 1;
-    a->portal_name_caret_next = mono_sec() + CARET_HALF_S;
+    caret_reset(a);
     a->dirty = 1;
 }
 
@@ -7592,20 +7632,9 @@ static void portal_draw(App *a, cairo_t *cr)
         ui_ellipsize(cr, name, sizeof name, 11, 400, nw - 16.0);
         text_draw_mid(cr, name, 11, 400, C_FG, 0.95, nx + 8.0, y,
                       PORTAL_BTN_H, ALIGN_LEFT, 0.0);
-        if (a->portal_name_focus && a->portal_name_caret_on) {
-            char prefix[NAME_MAX + 1];
-            int cur = a->portal_name_cursor;
-            size_t len = strlen(a->portal_name);
-            if (cur < 0) cur = 0;
-            if (cur > (int)len) cur = (int)len;
-            snprintf(prefix, sizeof prefix, "%.*s", cur, a->portal_name);
-            double cw = text_width(cr, prefix, 11, 400, 0.0);
-            rgba(cr, C_ACCENT, 0.95);
-            cairo_set_line_width(cr, 1.3);
-            cairo_move_to(cr, nx + 10.0 + cw, y + 7.0);
-            cairo_line_to(cr, nx + 10.0 + cw, y + PORTAL_BTN_H - 7.0);
-            cairo_stroke(cr);
-        }
+        if (a->portal_name_focus && a->caret_on)
+            caret_draw(cr, a->portal_name, a->portal_name_cursor, 11, 400,
+                       nx + 10.0, y + 9.0, y + PORTAL_BTN_H - 9.0, nw - 16.0);
     }
 
     rounded_rect(cr, bx, y, PORTAL_CANCEL_W, PORTAL_BTN_H, 6);
@@ -7627,17 +7656,7 @@ static void portal_draw(App *a, cairo_t *cr)
 /* The bottom name entry only blinks while it owns keyboard focus.  Clicking
  * the search box (or tabbing away) therefore leaves a steady, caret-free
  * field. */
-static void portal_name_caret_tick(App *a)
-{
-    if (!a->portal_active || !a->portal_name_focus) return;
-    if (a->portal_kind != PORTAL_SAVE_FILE &&
-        a->portal_kind != PORTAL_SAVE_FILES) return;
-    double now = mono_sec();
-    if (a->portal_name_caret_next && now < a->portal_name_caret_next) return;
-    a->portal_name_caret_on = !a->portal_name_caret_on;
-    a->portal_name_caret_next = now + CARET_HALF_S;
-    a->dirty = 1;
-}
+
 
 static void portal_accept(App *a)
 {
@@ -9016,21 +9035,9 @@ static void draw_toolbar(App *a, cairo_t *cr)
         ui_ellipsize(cr, query, sizeof query, 12, 400, text_w);
         text_draw(cr, query, 12, 400, C_FG, 0.95,
                   text_x, 22.0, ALIGN_LEFT, 0.0);
-        if (a->searching && a->caret_on) {
-            char prefix[128];
-            int cur = a->search_cursor;
-            size_t len = strlen(a->search);
-            if (cur < 0) cur = 0;
-            if (cur > (int)len) cur = (int)len;
-            snprintf(prefix, sizeof prefix, "%.*s", cur, a->search);
-            double cw = text_width(cr, prefix, 12, 400, 0.0);
-            if (cw > text_w) cw = text_w;
-            rgba(cr, C_ACCENT, 0.95);
-            cairo_set_line_width(cr, 1.5);
-            cairo_move_to(cr, text_x + cw + 2.0, 20.5);
-            cairo_line_to(cr, text_x + cw + 2.0, 33.5);
-            cairo_stroke(cr);
-        }
+        if (a->searching && a->caret_on)
+            caret_draw(cr, a->search, a->search_cursor, 12, 400,
+                       text_x + 2.0, 20.5, 33.5, text_w);
     } else {
         icon_draw(a, cr, "system-search-symbolic", 14.0, bx + 9.0, 20.5);
         text_draw(cr, "Search", 12, 400, C_FAINT, 0.9,
@@ -10059,12 +10066,10 @@ static void draw_dialog_content(App *a, cairo_t *cr, double x, double y)
         snprintf(txt, sizeof txt, "%s", d->text);
         ui_ellipsize(cr, txt, sizeof txt, 12, 400, w - 90.0);
         text_draw(cr, txt, 12, 400, C_FG, 0.96,
-                  x + 32.0, y + 92.0, ALIGN_LEFT, 0.0);
-        double cw = text_width(cr, txt, 12, 400, 0.0);
-        rgba(cr, C_ACCENT, 0.9);
-        cairo_move_to(cr, x + 32.0 + cw + 1.0, y + 90.0);
-        cairo_line_to(cr, x + 32.0 + cw + 1.0, y + 111.0);
-        cairo_stroke(cr);
+                  x + 32.0, y + 94.0, ALIGN_LEFT, 0.0);
+        if (a->caret_on)
+            caret_draw(cr, d->text, d->cursor, 12, 400,
+                       x + 32.0, y + 95.0, y + 107.5, w - 90.0);
     }
 
     const char *ok = d->type == 3 ? "Close" :
@@ -10811,6 +10816,7 @@ static void dialog_click(App *a, double x, double y)
     if (d->type != 3 && x >= 22.0 && x <= w - 22.0 &&
         y >= 84.0 && y <= 118.0) {
         d->cursor = (int)strlen(d->text);
+        caret_reset(a);
         dialog_content_changed(a);
     }
 }
@@ -10879,6 +10885,7 @@ static void main_click(App *a, uint32_t serial, double x, double y, int button)
             if (a->search_active) search_stop(a);
             a->editing_path = 1;
             a->path_cursor = (int)strlen(a->path_edit);
+            caret_reset(a);
             a->dirty = 1;
             return;
         }
@@ -11249,24 +11256,28 @@ static void line_edit(App *a, char *buf, size_t cap, int *cur,
                       xkb_keysym_t sym, uint32_t keycode)
 {
     size_t len = strlen(buf);
+    int changed = 0;
     if (*cur < 0) *cur = 0;
     if (*cur > (int)len) *cur = (int)len;
     if (sym == XKB_KEY_BackSpace) {
         if (*cur > 0) {
             memmove(buf + *cur - 1, buf + *cur, len - (size_t)*cur + 1);
             (*cur)--;
+            changed = 1;
         }
     } else if (sym == XKB_KEY_Delete) {
-        if (*cur < (int)len)
+        if (*cur < (int)len) {
             memmove(buf + *cur, buf + *cur + 1, len - (size_t)*cur);
+            changed = 1;
+        }
     } else if (sym == XKB_KEY_Left) {
-        if (*cur > 0) (*cur)--;
+        if (*cur > 0) { (*cur)--; changed = 1; }
     } else if (sym == XKB_KEY_Right) {
-        if (*cur < (int)len) (*cur)++;
+        if (*cur < (int)len) { (*cur)++; changed = 1; }
     } else if (sym == XKB_KEY_Home) {
-        *cur = 0;
+        if (*cur != 0) { *cur = 0; changed = 1; }
     } else if (sym == XKB_KEY_End) {
-        *cur = (int)len;
+        if (*cur != (int)len) { *cur = (int)len; changed = 1; }
     } else {
         char txt[8];
         int n = xkb_state_key_get_utf8(a->xkb_state, keycode + 8,
@@ -11277,8 +11288,10 @@ static void line_edit(App *a, char *buf, size_t cap, int *cur,
             memmove(buf + *cur + n, buf + *cur, len - (size_t)*cur + 1);
             memcpy(buf + *cur, txt, (size_t)n);
             *cur += n;
+            changed = 1;
         }
     }
+    if (changed) caret_reset(a);
     a->dirty = 1;
 }
 
@@ -11445,6 +11458,7 @@ static void keyboard_key_apply(App *a, xkb_keysym_t sym, uint32_t key,
         if (a->search_active) search_stop(a);
         a->editing_path = 1;
         a->path_cursor = (int)strlen(a->path_edit);
+        caret_reset(a);
         a->dirty = 1;
         return;
     }
@@ -11472,7 +11486,7 @@ static void keyboard_key_apply(App *a, xkb_keysym_t sym, uint32_t key,
                   sym, key);
         if (strcmp(prev_query, a->search))
             search_build(a, a->search);
-        search_caret_reset(a);
+        caret_reset(a);
         return;
     }
     if (a->editing_path) {
@@ -14797,8 +14811,8 @@ int main(int argc, char **argv)
         if (accent_tick(mono_sec()))
             accent_visual_refresh(&app);
         keyboard_repeat_tick(&app);
-        search_caret_tick(&app);
-        portal_name_caret_tick(&app);
+        caret_tick(&app);
+        /* portal_name_caret_tick(&app); handled by caret_tick() */
         if (app.search_pending) app.dirty = 1;   /* advance the spinner */
         watch_tick(&app);
         if (app.status[0] && mono_sec() - app.status_t >= 8.0) {
