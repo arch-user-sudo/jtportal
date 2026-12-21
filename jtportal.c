@@ -423,6 +423,68 @@ static void glow_paint(cairo_t *cr, cairo_surface_t *s,
     cairo_restore(cr);
 }
 
+/* Background gradient + ambient glow only change with the window size and
+ * accent, but the glow's bilinear rescale costs more than the whole rest of
+ * the chrome. Composite both once into an opaque surface and blit that on
+ * later frames. Rainbow mode changes the accent every frame, so it keeps
+ * the direct path. */
+static cairo_surface_t *g_backdrop;
+static int g_backdrop_w, g_backdrop_h, g_backdrop_scale;
+static unsigned g_backdrop_accent;
+static int g_backdrop_valid;
+
+static void backdrop_rebuild(int w, int h, double win_w, int scale)
+{
+    if (g_backdrop) cairo_surface_destroy(g_backdrop);
+    g_backdrop = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    g_backdrop_valid = 0;
+    if (cairo_surface_status(g_backdrop) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(g_backdrop);
+        g_backdrop = NULL;
+        return;
+    }
+    bg_gradient_fill(g_backdrop, w, h, C_BG_TOP, 0xFFFFFFFFu, C_BG);
+    cairo_t *bc = cairo_create(g_backdrop);
+    cairo_scale(bc, scale, scale);
+    glow_ensure();
+    glow_paint(bc, g_ambient_glow,
+               SIDEBAR_W + (win_w - SIDEBAR_W) * 0.62, 120.0, 520.0);
+    cairo_destroy(bc);
+    g_backdrop_w = w;
+    g_backdrop_h = h;
+    g_backdrop_scale = scale;
+    g_backdrop_accent = accent_rgb;
+    g_backdrop_valid = 1;
+}
+
+static void backdrop_paint(cairo_t *cr, double win_w, double win_h, int scale)
+{
+    if (!rainbow_mode) {
+        int w = (int)lround(win_w * scale), h = (int)lround(win_h * scale);
+        if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
+            if (!g_backdrop_valid || g_backdrop_w != w || g_backdrop_h != h ||
+                g_backdrop_scale != scale || g_backdrop_accent != accent_rgb)
+                backdrop_rebuild(w, h, win_w, scale);
+            if (g_backdrop_valid) {
+                cairo_save(cr);
+                cairo_identity_matrix(cr);
+                cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+                cairo_set_source_surface(cr, g_backdrop, 0, 0);
+                cairo_paint(cr);
+                cairo_restore(cr);
+                return;
+            }
+        }
+    }
+    bg_gradient_paint(cr);
+    cairo_save(cr);
+    cairo_scale(cr, scale, scale);
+    glow_ensure();
+    glow_paint(cr, g_ambient_glow,
+               SIDEBAR_W + (win_w - SIDEBAR_W) * 0.62, 120.0, 520.0);
+    cairo_restore(cr);
+}
+
 static void ui_card_fill(cairo_t *cr, double x, double y,
                          double w, double h, double r)
 {
@@ -834,11 +896,17 @@ static double text_draw_mid(cairo_t *cr, const char *text, double size,
 {
     if (!text || !*text) return 0.0;
     PangoLayout *l = layout_make(cr, text, size, weight, spacing);
-    PangoRectangle ink;
-    pango_layout_get_pixel_extents(l, &ink, NULL);
-    g_object_unref(l);
+    PangoRectangle ink, logical;
+    pango_layout_get_pixel_extents(l, &ink, &logical);
     double y = box_y + (box_h - ink.height) / 2.0 - ink.y;
-    return text_draw(cr, text, size, weight, hex, alpha, x, y, align, spacing);
+    double tx = x;
+    if (align == ALIGN_CENTER) tx -= logical.width / 2.0;
+    else if (align == ALIGN_RIGHT) tx -= logical.width;
+    cairo_move_to(cr, tx, y);
+    rgba(cr, hex, alpha);
+    pango_cairo_show_layout(cr, l);
+    g_object_unref(l);
+    return logical.width;
 }
 
 /* Draw text with a dark outline so short file-type labels stay legible
@@ -870,21 +938,74 @@ static double text_draw_outlined(cairo_t *cr, const char *text, double size,
     return w;
 }
 
+static size_t utf8_char_len(const char *s)
+{
+    unsigned char c = (unsigned char)*s;
+    if (c >= 0x80) {
+        if ((c & 0xE0) == 0xC0) return 2;
+        if ((c & 0xF0) == 0xE0) return 3;
+        if ((c & 0xF8) == 0xF0) return 4;
+    }
+    return 1;
+}
+
 static void ui_ellipsize(cairo_t *cr, char *buf, size_t cap, double size,
                          int weight, double max_w)
 {
-    (void)cap;
-    if (text_width(cr, buf, size, weight, 0.0) <= max_w) return;
     size_t n = strlen(buf);
-    if (n < 2) return;
-    while (n > 1 && text_width(cr, buf, size, weight, 0.0) > max_w) {
-        buf[n - 1] = '\0';
-        n--;
+    if (n < 2 || text_width(cr, buf, size, weight, 0.0) <= max_w) return;
+    /* Width grows with the prefix, so binary search the longest prefix that
+     * fits instead of re-shaping every shorter candidate. Probe only at
+     * UTF-8 character boundaries so Pango never sees a partial character. */
+    size_t bounds[512];
+    int nb = 0;
+    size_t i = 0;
+    while (i < n && nb < (int)(sizeof bounds / sizeof bounds[0]) - 1) {
+        bounds[nb++] = i;
+        i += utf8_char_len(buf + i);
     }
-    if (n > 1) {
-        buf[n - 1] = '.';
-        if (n > 2) buf[n - 2] = '.';
-        if (n > 3) buf[n - 3] = '.';
+    if (i < n) {
+        /* Very long string: keep the original linear scan. */
+        while (n > 1 && text_width(cr, buf, size, weight, 0.0) > max_w) {
+            buf[n - 1] = '\0';
+            n--;
+        }
+        if (n > 1) {
+            buf[n - 1] = '.';
+            if (n > 2) buf[n - 2] = '.';
+            if (n > 3) buf[n - 3] = '.';
+        }
+        return;
+    }
+    bounds[nb] = n;
+    int lo = 1, hi = nb - 1;
+    while (lo < hi) {
+        int mid = lo + (hi - lo + 1) / 2;
+        char save = buf[bounds[mid]];
+        buf[bounds[mid]] = '\0';
+        int fits = text_width(cr, buf, size, weight, 0.0) <= max_w;
+        buf[bounds[mid]] = save;
+        if (fits) lo = mid;
+        else hi = mid - 1;
+    }
+    n = bounds[lo];
+    buf[n] = '\0';
+    if (n > 3) {
+        /* Same bytes as overwriting the last three characters with dots,
+         * but always cut at a character boundary. */
+        int j = lo;
+        while (j > 0 && bounds[j] > n - 3) j--;
+        n = bounds[j];
+        buf[n] = '\0';
+        if (cap >= n + 4) memcpy(buf + n, "...", 4);
+    } else if (n > 1) {
+        int ascii = 1;
+        for (size_t k = 0; k < n; k++)
+            if ((unsigned char)buf[k] >= 0x80) ascii = 0;
+        if (ascii) {
+            buf[n - 1] = '.';
+            if (n > 2) buf[n - 2] = '.';
+        }
     }
 }
 
@@ -10428,20 +10549,16 @@ static int app_draw(App *a)
         cairo_surface_destroy(surf);
         return 0;
     }
-    /* The background gradient is fully opaque, so it doubles as the clear:
-     * no separate SOURCE fill. Cached by size (see bg_gradient_paint). */
+    /* The background gradient and ambient glow are cached together; see
+     * backdrop_paint(). */
     cairo_t *cr = cairo_create(surf);
-    bg_gradient_paint(cr);
+    backdrop_paint(cr, a->WIN_W, a->WIN_H, a->scale);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     cairo_scale(cr, a->scale, a->scale);
 
     /* One paint = one thumbnail working-set generation.  See thumbnail_get(). */
     a->thumb_frame++;
     a->thumb_queued_this_frame = 0;
-
-    glow_ensure();
-    glow_paint(cr, g_ambient_glow,
-               SIDEBAR_W + (a->WIN_W - SIDEBAR_W) * 0.62, 120.0, 520.0);
 
     draw_toolbar(a, cr);
     draw_sidebar(a, cr);
