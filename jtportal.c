@@ -7181,6 +7181,21 @@ static void portal_immediate(App *a, PortalReq *r)
     }
 }
 
+/* The accept button is only 100px wide, but apps may pass a multi-word
+ * accept_label such as "Select Folder".  A folder chooser always says
+ * "Open" (its action is opening the folder); other dialogs keep just the
+ * first word of the label.  portal_draw() ellipsizes if that is still too
+ * wide. */
+static void portal_set_accept_label(App *a, const PortalReq *r)
+{
+    const char *label = r->accept[0] ? r->accept : (r->save ? "Save" : "Open");
+    if (r->directory) label = "Open";
+    size_t n = strcspn(label, " \t");
+    if (n >= sizeof a->portal_accept) n = sizeof a->portal_accept - 1;
+    memcpy(a->portal_accept, label, n);
+    a->portal_accept[n] = '\0';
+}
+
 static void portal_show(App *a, PortalReq *r)
 {
     a->portal_req = r;
@@ -7193,9 +7208,7 @@ static void portal_show(App *a, PortalReq *r)
     a->portal_name_caret_next = mono_sec() + CARET_HALF_S;
     snprintf(a->portal_title, sizeof a->portal_title, "%s",
              r->title[0] ? r->title : "JT Files");
-    snprintf(a->portal_accept, sizeof a->portal_accept, "%s",
-             r->accept[0] ? r->accept :
-             (r->save ? "Save" : (r->directory ? "Open" : "Open")));
+    portal_set_accept_label(a, r);
     snprintf(a->portal_name, sizeof a->portal_name, "%s", r->name);
     if (r->folder[0] && g_file_test(r->folder, G_FILE_TEST_IS_DIR))
         navigate(a, r->folder, 1);
@@ -7879,7 +7892,10 @@ static void portal_draw(App *a, cairo_t *cr)
     rounded_rect(cr, ax, y, PORTAL_ACCEPT_W, PORTAL_BTN_H, 6);
     rgba(cr, C_ACCENT, a->portal_hover == 1 ? 0.95 : 0.78);
     cairo_fill(cr);
-    const char *label = a->portal_accept[0] ? a->portal_accept : "Open";
+    char label[64];
+    snprintf(label, sizeof label, "%s",
+             a->portal_accept[0] ? a->portal_accept : "Open");
+    ui_ellipsize(cr, label, sizeof label, 11, 600, PORTAL_ACCEPT_W - 12.0);
     text_draw_mid(cr, label, 11, 600, C_FG, 1.0,
                   ax + PORTAL_ACCEPT_W / 2.0, y, PORTAL_BTN_H,
                   ALIGN_CENTER, 0.4);
@@ -7917,7 +7933,15 @@ static void portal_accept(App *a)
             uris[n++] = portal_file_uri(path);
         }
     } else if (r->directory) {
-        uris[n++] = portal_file_uri(a->cwd);
+        /* A highlighted folder is the answer.  With nothing highlighted,
+         * accept the folder that is currently open, so the dialog still
+         * works without the user having to select a row first. */
+        int idx[16];
+        int got = selected_indices(a, idx, 16);
+        for (int i = 0; i < got && !n; i++)
+            if (idx[i] >= 0 && idx[i] < a->n_ents && a->ents[idx[i]].is_dir)
+                uris[n++] = portal_file_uri(a->ents[idx[i]].path);
+        if (!n) uris[n++] = portal_file_uri(a->cwd);
     } else {
         int idx[16];
         int got = selected_indices(a, idx, 16);
